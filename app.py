@@ -1,6 +1,3 @@
-import os
-from pathlib import Path
-
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -148,7 +145,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 st.markdown("# Field Activity Dashboard")
-st.markdown("Actual Achieved is the current dashboard. Planned will use `Data_2`.")
+st.markdown("Upload Excel files for the dashboard view you want to explore.")
 
 dashboard_view = st.radio(
     "Select dashboard view",
@@ -163,23 +160,32 @@ if dashboard_view == "Planned":
 else:
     planned_view_requested = False
 
-import glob
+actual_uploaded_files = st.sidebar.file_uploader(
+    "Upload Actual Achieved Excel files",
+    type=["xlsx", "xls"],
+    accept_multiple_files=True,
+    key="actual_dashboard_files",
+)
+planned_uploaded_files = st.sidebar.file_uploader(
+    "Upload Planned Excel files",
+    type=["xlsx", "xls"],
+    accept_multiple_files=True,
+    key="planned_dashboard_files",
+)
 
-ROOT_DIR = Path(__file__).resolve().parent
 
-
-def read_excel_data(file_path):
+def read_excel_data(file_content):
     """Read an Excel file even when the sheet name is not exactly 'Call Data'."""
-    excel_file = pd.ExcelFile(file_path)
+    excel_file = pd.ExcelFile(BytesIO(file_content))
     sheet_names = excel_file.sheet_names
 
     preferred_order = ["Call Data", "Data", "Sheet1", "Sheet"]
     for preferred in preferred_order:
         if preferred in sheet_names:
-            return pd.read_excel(file_path, sheet_name=preferred)
+            return pd.read_excel(BytesIO(file_content), sheet_name=preferred)
 
     for sheet_name in sheet_names:
-        df = pd.read_excel(file_path, sheet_name=sheet_name)
+        df = pd.read_excel(BytesIO(file_content), sheet_name=sheet_name)
         if isinstance(df, pd.DataFrame) and not df.empty and len(df.columns) > 0:
             return df
 
@@ -189,56 +195,26 @@ def read_excel_data(file_path):
     )
 
 
-@st.cache_data(show_spinner=False, ttl=3600)
-def load_folder_data(folder_path, file_signature=None):
-    """Load and concatenate every Excel file in a folder using project-relative paths."""
-    folder = Path(folder_path)
-    if not folder.is_absolute():
-        folder = ROOT_DIR / folder
-
-    files = sorted(folder.glob("*.xlsx")) + sorted(folder.glob("*.xls"))
+def load_uploaded_files(uploaded_files):
+    """Load and concatenate Excel workbooks selected in the browser."""
     frames = []
-
-    for file_path in files:
+    failed_files = []
+    for uploaded_file in uploaded_files or []:
         try:
-            frames.append(read_excel_data(file_path))
+            frames.append(read_excel_data(uploaded_file.getvalue()))
         except Exception:
-            continue
+            failed_files.append(uploaded_file.name)
+
+    if failed_files:
+        st.sidebar.warning("Could not read: " + ", ".join(failed_files))
 
     if not frames:
         return None
 
-    combined = pd.concat(frames, ignore_index=True, sort=False)
-    return combined
+    return pd.concat(frames, ignore_index=True, sort=False)
 
 
-def folder_file_signature(folder_path):
-    """Return a cache key that changes when workbook contents or membership changes."""
-    folder = Path(folder_path)
-    if not folder.is_absolute():
-        folder = ROOT_DIR / folder
-    files = sorted(folder.glob("*.xlsx")) + sorted(folder.glob("*.xls"))
-    return tuple((file.name, file.stat().st_mtime_ns, file.stat().st_size) for file in files)
-
-
-def resolve_data_source():
-    """Prefer Data, then fallback to Data_2
-      if Data is missing or empty."""
-    for folder_name in ["Data", "Data_2"]:
-        folder_path = ROOT_DIR / folder_name
-        if folder_path.exists():
-            df = load_folder_data(folder_path, folder_file_signature(folder_path))
-            if df is not None and not df.empty:
-                return df
-
-    return None
-
-
-df = resolve_data_source()
-
-if df is None:
-    st.error("No Excel files were found in the Data or Data_2 folders.")
-    st.stop()
+df = load_uploaded_files(actual_uploaded_files)
 
 MONTH_ORDER = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -822,9 +798,9 @@ def build_speciality_activity_table_2(filtered_df, date_column='CallDate', fallb
 
 
 def render_planned_dashboard(df):
-    """Render the planned dashboard using the Data_2 workbook set."""
+    """Render the planned dashboard using browser-uploaded workbooks."""
     if df is None:
-        st.error("No Excel files were found in the Data_2 folder.")
+        st.error("Upload one or more Planned Excel files in the sidebar to continue.")
         st.stop()
 
     df = normalize_planned_data(df)
@@ -983,7 +959,11 @@ def render_planned_dashboard(df):
 
 
 if planned_view_requested:
-    render_planned_dashboard(load_folder_data("Data_2", folder_file_signature("Data_2")))
+    render_planned_dashboard(load_uploaded_files(planned_uploaded_files))
+
+if df is None:
+    st.error("Upload one or more Actual Achieved Excel files in the sidebar to continue.")
+    st.stop()
 
 # Sidebar - Filters
 st.sidebar.markdown("### 🔍 Dashboard Filters")
